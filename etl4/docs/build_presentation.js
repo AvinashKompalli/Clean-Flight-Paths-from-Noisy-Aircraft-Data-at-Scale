@@ -341,7 +341,7 @@ s.addText([
     options: { color: MUTED } },
 ], { x: X, y: 4.82, w: W, h: 1.10, fontSize: PT_BODY, align: "left",
      isTextBox: true, margin: 0, lineSpacingMultiple: 1.30, objectName: "t-authors" });
-s.addNotes("This is a course project for DA 231o. The deliverable has two parts: a lakehouse pipeline, and a measured comparison of three reconstruction methods.");
+s.addNotes("This is a course project for DA 231o. The deliverable has two parts: a four-tier data lake with a Data Vault silver tier, and a measured comparison of three reconstruction methods.");
 
 /* 2 ------------------------------------------------- the stream problem */
 pres.addSection({ title: "Problem" });
