@@ -91,7 +91,7 @@
     {
       "id": 1,
       "type": "geomap",
-      "title": "Flight paths on world map \u2014 route per callsign",
+      "title": "Flight paths on world map — route per callsign",
       "description": "Each selected callsign draws its own line, sorted by time. Hover a point for icao24 / typecode / altitude.",
       "gridPos": {
         "x": 0,
@@ -111,7 +111,9 @@
             "uid": "Postgres"
           },
           "format": "table",
-          "rawSql": "SELECT time AS \"time\", lat, lon, callsign, icao24, COALESCE(typecode,'?') AS typecode, baroaltitude FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL AND ('${icao24}' = '' OR icao24 = '${icao24}') ORDER BY callsign, time"
+          "rawSql": "SELECT time AS \"time\", lat, lon, callsign, icao24, COALESCE(typecode,'?') AS typecode, baroaltitude FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL AND ('${icao24}' = '' OR icao24 = '${icao24}') ORDER BY callsign, time",
+          "rawQuery": true,
+          "editorMode": "code"
         }
       ],
       "transformations": [
@@ -218,7 +220,7 @@
     {
       "id": 2,
       "type": "table",
-      "title": "Selected flights \u2014 summary",
+      "title": "Selected flights — summary",
       "gridPos": {
         "x": 16,
         "y": 0,
@@ -233,7 +235,9 @@
         {
           "refId": "A",
           "format": "table",
-          "rawSql": "SELECT callsign, MIN(icao24) AS icao24, MIN(typecode) AS typecode, COUNT(*) AS points, to_timestamp(MIN(time)) AS \"first_seen\", to_timestamp(MAX(time)) AS \"last_seen\", MAX(time) - MIN(time) AS duration_s, ROUND(AVG(baroaltitude)::numeric, 1) AS avg_alt_m FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL GROUP BY callsign ORDER BY MIN(time)"
+          "rawSql": "SELECT callsign, MIN(icao24) AS icao24, MIN(typecode) AS typecode, COUNT(*) AS points, to_timestamp(MIN(time)) AS \"first_seen\", to_timestamp(MAX(time)) AS \"last_seen\", MAX(time) - MIN(time) AS duration_s, ROUND(AVG(baroaltitude)::numeric, 1) AS avg_alt_m FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL GROUP BY callsign ORDER BY MIN(time)",
+          "rawQuery": true,
+          "editorMode": "code"
         }
       ],
       "fieldConfig": {
@@ -276,7 +280,7 @@
     {
       "id": 3,
       "type": "timeseries",
-      "title": "Altitude profile \u2014 one line per callsign",
+      "title": "Altitude profile — one line per callsign",
       "gridPos": {
         "x": 16,
         "y": 7,
@@ -291,7 +295,9 @@
         {
           "refId": "A",
           "format": "time_series",
-          "rawSql": "SELECT to_timestamp(time) AS \"time\", callsign AS metric, baroaltitude AS value FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL ORDER BY callsign, time"
+          "rawSql": "SELECT to_timestamp(time) AS \"time\", callsign AS metric, baroaltitude AS value FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL ORDER BY callsign, time",
+          "rawQuery": true,
+          "editorMode": "code"
         }
       ],
       "fieldConfig": {
@@ -302,7 +308,32 @@
             "lineInterpolation": "linear",
             "lineWidth": 2,
             "showPoints": "never",
-            "fillOpacity": 0
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "spanNulls": false,
+            "pointSize": 5,
+            "barAlignment": 0,
+            "axisPlacement": "auto",
+            "axisLabel": "",
+            "axisColorMode": "text",
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "hideFrom": {
+              "tooltip": false,
+              "viz": false,
+              "legend": false
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            },
+            "insertNulls": false
           }
         },
         "overrides": []
@@ -337,7 +368,9 @@
         {
           "refId": "A",
           "format": "table",
-          "rawSql": "SELECT COUNT(*) AS n FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL AND ('${icao24}' = '' OR icao24 = '${icao24}')"
+          "rawSql": "SELECT COUNT(*) AS n FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL AND ('${icao24}' = '' OR icao24 = '${icao24}')",
+          "rawQuery": true,
+          "editorMode": "code"
         }
       ],
       "fieldConfig": {
@@ -381,7 +414,9 @@
         {
           "refId": "A",
           "format": "table",
-          "rawSql": "SELECT COUNT(DISTINCT icao24) AS n FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL"
+          "rawSql": "SELECT COUNT(DISTINCT icao24) AS n FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL",
+          "rawQuery": true,
+          "editorMode": "code"
         }
       ],
       "fieldConfig": {
@@ -425,7 +460,9 @@
         {
           "refId": "A",
           "format": "table",
-          "rawSql": "SELECT ROUND(AVG(baroaltitude)::numeric, 1) AS m FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL AND baroaltitude IS NOT NULL"
+          "rawSql": "SELECT ROUND(AVG(baroaltitude)::numeric, 1) AS m FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL AND baroaltitude IS NOT NULL",
+          "rawQuery": true,
+          "editorMode": "code"
         }
       ],
       "fieldConfig": {
@@ -469,7 +506,9 @@
         {
           "refId": "A",
           "format": "table",
-          "rawSql": "SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY velocity) AS v FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL AND velocity IS NOT NULL"
+          "rawSql": "SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY velocity) AS v FROM fact_trajectory_enriched WHERE callsign IN (${callsign:sqlstring}) AND callsign <> '' AND callsign IS NOT NULL AND velocity IS NOT NULL",
+          "rawQuery": true,
+          "editorMode": "code"
         }
       ],
       "fieldConfig": {
