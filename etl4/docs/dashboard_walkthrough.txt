@@ -1,0 +1,376 @@
+================================================================================
+ETL4 DASHBOARD WALKTHROUGH - WHAT TO SAY
+Scalable Kinematic Flight Trajectory Reconstruction from Noisy ADS-B Data
+DA 231o - Data Engineering at Scale, IISc Bangalore
+================================================================================
+
+How to use this: read the "SAY" lines. Every number here was read from the
+running system. Lines marked "IF ASKED" are answers to hold in reserve. Lines
+marked "BE HONEST" are gaps - state them before an examiner finds them.
+
+Running order matches: etl4/infra/present_dashboards.ps1
+
+--------------------------------------------------------------------------------
+0. OPENING (before the first dashboard)
+--------------------------------------------------------------------------------
+
+SAY: The project asks one question. When you reconstruct flight trajectories
+     from noisy ADS-B data, how much accuracy does each extra unit of compute
+     buy you?
+
+SAY: To answer it we built a four-tier data lake over real OpenSky data, then
+     ran three reconstruction methods against four noise profiles. That is a
+     twelve-cell experiment matrix. These eight dashboards show the pipeline
+     that produced it and the result it produced.
+
+SAY: Everything on screen comes from Postgres and Prometheus. No numbers are
+     typed into the dashboards.
+
+--------------------------------------------------------------------------------
+1. DE PIPELINE (END-TO-END)
+--------------------------------------------------------------------------------
+
+SAY: This is the whole pipeline on one screen. Four tiers, left to right.
+
+SAY: Sources are two. Forty-eight monthly flight-record archives from Zenodo,
+     and the live OpenSky REST feed.
+
+SAY: Bronze holds typed parquet, 6.2 gigabytes in 54 files. Silver holds the
+     cleaned records and a Data Vault model, 15 gigabytes. Gold holds five
+     summary tables, 2 gigabytes. Postgres serves ten tables to these
+     dashboards.
+
+SAY: Look at "Rows by layer". Bronze flight records are 117,258,215 rows. The
+     flight hub below them is 92,929,010 rows. That is a 20.75 per cent
+     reduction, and it is the Data Vault doing its job: the hub keeps one row
+     per business key, which here is callsign plus day.
+
+IF ASKED - how do you know the reduction is correct, not data loss:
+     We counted the distinct keys directly in bronze with DuckDB. The distinct
+     count of callsign and day is 92,929,010, which equals the hub row count
+     exactly. Nothing is lost.
+
+SAY: The engines are deliberately mixed to match the work. pandas streams each
+     month. DuckDB does the out-of-core final dedup under a four-gigabyte
+     memory limit. Spark 3.5.3, two workers and 32 cores, builds the
+     state-observation satellite with applyInPandas. Postgres 16 serves.
+     Kafka 3.8 buffers the stream.
+
+SAY: The guarantees panel is what makes this restartable. SHA-256 idempotent
+     downloads. A _DONE sentinel per partition. A watermark table in Postgres.
+     Atomic writes through a temporary file and os.replace.
+
+BE HONEST: The monthly partition migration covers three of the forty-eight
+     months, January to March 2019. The watermark reads 2019-03. The contract
+     and the mechanism are complete; the backfill is not.
+
+--------------------------------------------------------------------------------
+2. INGEST THROUGHPUT
+--------------------------------------------------------------------------------
+
+SAY: This is the live streaming path, scraped from Prometheus rather than
+     queried from Postgres.
+
+SAY: The producer publishes all seventeen raw OpenSky REST fields to Kafka
+     before any projection. That is deliberate: ingest stays raw, and the
+     projection to our canonical schema happens downstream in clean.py. If we
+     projected at ingest we could never revisit a field we discarded.
+
+SAY: OAuth2 tokens refresh with a thirty-second margin. A 401 triggers one
+     retry after refresh, then the record goes to a dead-letter queue. The
+     "dropped rate by reason" panel is where that surfaces.
+
+SAY: The third panel is produce latency, which is the time the producer waits
+     for Kafka to acknowledge a record. We plot it as three percentiles, in
+     seconds.
+
+SAY: Take every record from the last five minutes and sort it from fastest to
+     slowest. p50 is the median: half the records were faster than that. p95
+     means ninety-five per cent were faster, so it describes the slowest one
+     in twenty. p99 describes the slowest one in a hundred.
+
+SAY: We plot percentiles rather than an average because an average hides the
+     tail. Ten thousand records at two milliseconds plus one record at two
+     seconds still averages about two milliseconds, and the stall disappears.
+     At p99 it is obvious.
+
+SAY: In a streaming pipeline the tail is what breaks things. It drives
+     consumer lag, buffer growth, and whether a retry storm builds. So read
+     p50 as the normal cost per record, and p99 divided by p50 as how bad the
+     worst case gets. A ratio near one means steady behaviour. A large ratio
+     points at something intermittent: in our producer that is the token
+     refresh, a 401 retry, a broker leader election, or a network stall.
+
+IF ASKED - how accurate is that p99:
+     It is an estimate, not an exact percentile. The producer does not record
+     every individual latency. It records a Prometheus histogram: counters of
+     how many records fell at or below each bucket boundary, which is the
+     "le" label in the query. The panel calls histogram_quantile, which finds
+     the bucket holding the quantile and interpolates inside it. So the
+     precision depends on where the bucket boundaries sit. The query is
+     histogram_quantile of 0.99 over a five-minute rate of the bucket
+     counters.
+
+BE HONEST: These panels are empty unless the producer process is running.
+     They read from the producer's own metrics endpoint, and OpenSky API calls
+     cost credits, so we do not leave it running. Start it only if a live demo
+     is wanted.
+
+--------------------------------------------------------------------------------
+3. INGEST COMPARISON
+--------------------------------------------------------------------------------
+
+SAY: This dashboard compares the two ingest patterns on the same axes, which
+     is the honest way to show why a pipeline needs both.
+
+SAY: The batch archive pull moved 117,258,215 rows in 25.95 seconds. That is
+     roughly 4.5 million rows per second. The live stream moved 2,000 rows in
+     6.59 seconds, roughly 300 rows per second.
+
+SAY: Four orders of magnitude apart. Batch wins on volume by a margin nothing
+     closes. The stream is not competing on volume; it buys freshness. A
+     batch archive is published monthly, so without the stream the pipeline is
+     up to a month stale.
+
+SAY: The daily snapshot path sits between them: 12,363 rows and 647 kilobytes
+     in 2.61 seconds.
+
+SAY: The run history table has six runs, and one of them is an error. We left
+     it there. It is a live-stream run that failed before any record was
+     published, and the run-tracking table recorded it as an error rather than
+     hiding it. That is the point of ingest_runs.
+
+--------------------------------------------------------------------------------
+4. PIPELINE RESULTS
+--------------------------------------------------------------------------------
+
+SAY: This is per-run telemetry from the experiment matrix. Four bar gauges,
+     each broken down by method and noise profile.
+
+SAY: Start with wall-clock time on the real 4.36-million-row dataset. Time-gap
+     segmentation takes 53 to 59 seconds. Kinematic interpolation takes 201 to
+     312 seconds. The Kalman smoother takes 323 to 354 seconds.
+
+SAY: So the cost spread between the cheapest and the most expensive method is
+     about six times.
+
+SAY: Now continuity, which is the fraction of each trajectory we can account
+     for. At the clean profile all three methods reach 0.998. At the harshest
+     profile all three fall to about 0.898.
+
+SAY: Read those two panels together. Continuity is set by the noise profile,
+     not by the method. Six times the compute buys no continuity.
+
+BE HONEST: The four deviation panels read "No data". The residual-based
+     deviation detector writes to a table that no run has populated, so that
+     table is empty. The detector exists and is wired in; it has not been run.
+
+IF ASKED - why is RMSE blank for the real data:
+     RMSE needs known truth, and real ADS-B has none. RMSE is only populated
+     for the synthetic source, where we generate the trajectory and therefore
+     know the answer. That is on the next dashboard.
+
+--------------------------------------------------------------------------------
+5. ACCURACY VS COST  (this is the dashboard that answers the project question)
+--------------------------------------------------------------------------------
+
+SAY: This is the headline. The scatter plots accuracy against cost. Twelve
+     points, one per method and noise combination.
+
+SAY: On synthetic data with known truth, time-gap and kinematic produce
+     identical position error: 4,901 metres at the light profile, 13,008
+     metres at moderate, 16,869 metres at heavy.
+
+SAY: The Kalman smoother recovers the truth. Its error is about 1e-11 metres
+     at the clean, light and heavy profiles. That is floating-point noise. It
+     reconstructs the generated trajectory exactly.
+
+SAY: And it costs roughly eight times more: 1.2 to 1.4 seconds against 0.16
+     seconds for time-gap on the same synthetic set.
+
+SAY: So the trade-off has a clear shape. If you need the trajectory shape,
+     time-gap is almost free and good enough. If you need metric accuracy, the
+     Kalman smoother is the only method that delivers it, and you pay about
+     eight times the compute for it.
+
+SAY: The segmentation F1 heatmap shows the same split from another angle.
+     Kinematic degrades as noise rises: 1.0, then 0.74, then 0.37, then 0.25.
+     The smoother holds 1.0 across every profile.
+
+BE HONEST - and raise this yourself, do not wait to be asked:
+     One cell in the scatter is an outlier. The Kalman smoother at the
+     moderate profile reports 1,445,596 metres, while the harsher profile
+     above it returns to 1e-10. We have not isolated the trigger.
+     What we can say is what the code fixes: the chi-square gate is a
+     constant, 16.27, which is the quantile for three degrees of freedom at
+     p equals 0.999, and the measurement-noise standard deviation is a
+     constant 25 metres. Neither is fitted per profile. A rejected
+     measurement is discarded rather than used. So the anomaly is not a
+     tuning artefact, and we are not claiming an explanation we do not have.
+
+SAY: The three scale curves - throughput, latency and memory against data
+     volume - are the scale-out evidence. The skip-and-log table below them
+     records where a run was refused rather than attempted, which is how the
+     harness survives a gate firing instead of dying.
+
+--------------------------------------------------------------------------------
+6. AVIATION INSIGHTS (ANALYST VIEW)
+--------------------------------------------------------------------------------
+
+SAY: The previous dashboards were about the pipeline. This one is about what
+     the data says, which is the reason to build the pipeline at all.
+
+SAY: We resolved 149,747 unique airframes across 859 aircraft types, and we
+     serve 4,374,016 trajectory points from Postgres.
+
+SAY: Fleet composition is exactly what commercial aviation looks like. The
+     Boeing 737-800 leads with 3,210 airframes, the Airbus A320 follows with
+     2,625. That is a sanity check on the whole airframe join: if our
+     icao24 handling were wrong, this distribution would be noise.
+
+IF ASKED - what could have gone wrong there:
+     icao24 is a six-digit hex string. A value like 0a1b2c parses to the
+     integer 10534700 if you let pandas infer the type, and then airframes
+     cross-join. We pin it to string everywhere, and one of the twenty
+     pipeline invariant tests asserts it.
+
+SAY: By airline, American leads with 256,986 points and Delta follows with
+     233,643, taken from the callsign prefix.
+
+SAY: Altitude falls into thirteen bands and ground speed into eight. The speed
+     panel excludes anything above 400 metres per second, because above that
+     the value is noise rather than an aircraft.
+
+SAY: The last two panels bring the benchmark back. Continuity by method and
+     noise regime, and flights recovered per method. The continuity range
+     across all twenty-five cells is 0.8976 to 1.0.
+
+BE HONEST: The "Days of coverage" tile reads 1,599. That is the span between
+     the earliest and latest observation, not the number of days with data.
+     We have two ingest days: 27 June 2022 with 4,361,653 points, and
+     12 November 2026 with 12,363. The daily volume chart therefore shows two
+     bars far apart, which is correct and looks sparse.
+
+--------------------------------------------------------------------------------
+7. FLIGHT PATHS
+--------------------------------------------------------------------------------
+
+SAY: This is the output a user would actually consume: reconstructed
+     trajectories drawn on a map, one route per callsign.
+
+SAY: The altitude profile below the map is the same flights in the vertical
+     plane. Climb, cruise and descent should be smooth. Where the raw feed
+     has a gap or a position jump, the reconstruction is what fills it.
+
+SAY: The tiles give the filtered counts: observations, unique airframes, mean
+     altitude and median ground speed. They move with the map filter, so they
+     are a live check that the filter and the map agree.
+
+--------------------------------------------------------------------------------
+8. SYSTEM RESOURCES
+--------------------------------------------------------------------------------
+
+SAY: Last, the host during a run. CPU, memory, disk free and network, scraped
+     by Prometheus from node-exporter.
+
+SAY: This matters for a scale study. When we claim a method costs more, we can
+     show whether it was CPU-bound or memory-bound rather than asserting it.
+
+SAY: The Spark tiles confirm the cluster: the master is up and two workers are
+     alive, 32 cores in total.
+
+BE HONEST: The Spark metrics scrape targets read down. Spark's Prometheus
+     servlet is not enabled in our configuration, so those specific panels are
+     empty. The cluster itself is healthy - the master UI reports both workers
+     alive, which is what the tiles read.
+
+--------------------------------------------------------------------------------
+9. CLOSING
+--------------------------------------------------------------------------------
+
+SAY: To summarise the result. Continuity is governed by input noise, not by
+     method choice, so the cheap method is sufficient when you only need the
+     trajectory shape. Metric accuracy is governed by method: only the Kalman
+     smoother recovers truth, at roughly eight times the compute. That is the
+     accuracy-cost frontier the project set out to measure.
+
+SAY: On the engineering side, the pipeline is restartable at every stage,
+     idempotent at ingest, bounded in memory at the dedup, and gated by
+     quality checks before anything reaches the serving layer. Ninety-two
+     tests pass, twenty of which anchor pipeline invariants.
+
+--------------------------------------------------------------------------------
+10. QUESTIONS WE SHOULD EXPECT
+--------------------------------------------------------------------------------
+
+Q: Why not Trino, or Iceberg, or Delta Lake?
+A: Trino access was denied, so it is not in the design. For the table format,
+   we implemented the partition contract, the watermark registry and atomic
+   writes directly over columnar files. Those formats provide equivalent
+   mechanisms but add a metastore dependency. Our semantics mirror theirs
+   closely enough that adopting one later is a substitution, not a redesign.
+
+Q: Is this really at scale?
+A: Bronze holds 117 million flight records and the vault 92.9 million hub
+   rows, about 15 gigabytes in silver. The dedup runs out-of-core under a
+   four-gigabyte limit. The state-observation satellite runs on a real Spark
+   cluster. The honest limit is that the monthly backfill covers three of
+   forty-eight months.
+
+Q: What is the weakest part?
+A: Three things. The partition migration is three of forty-eight months. The
+   flight-record vault builders still run single-host rather than on Spark.
+   And the Kalman anomaly at the moderate noise profile is unexplained.
+
+Q: Why does the row count drop from bronze to the hub?
+A: Deduplication on the business key, verified against a distinct count in
+   bronze. 117,258,215 rows carry 92,929,010 distinct callsign-and-day keys.
+
+Q: Where did you find the scaling bottleneck?
+A: In three places, at three layers. Give them in this order.
+
+   1. CPU, inside the reconstruction. Profiling showed one function taking
+      95 per cent of wall time: the cross-track distance, called per row
+      through a pandas apply. Vectorising it with numpy gave a 17-times
+      speedup. The same pattern appeared in the Kalman per-flight loop,
+      which used iterrows; moving it to numpy arrays gave 3 times. A third
+      case was the out-of-order noise shuffle, which assigned row by row
+      with .iloc and so copied the frame on every assignment. We replaced
+      it with a single permutation array.
+
+   2. Memory, in the vault. The final global dedup across all 48 monthly
+      archives concatenated in pandas and exhausted memory. We moved that
+      pass to DuckDB with a four-gigabyte memory limit and spill to local
+      disk, so it runs out-of-core. The ADR records about 20 gigabytes of
+      transient shards during that dedup, and ENOSPC failures on the ten-
+      gigabyte scale-out before the change.
+
+   3. Architecture, and this is the real one. Every stage below bronze was
+      full-refresh. Adding one month of data recomputed the other 47. The
+      ADR calls it the single largest source of wasted compute and the
+      proximate cause of those disk failures. The fix is the ym=YYYY-MM
+      partition contract plus a watermark registry in Postgres, so each
+      stage resumes instead of rebuilding.
+
+   What the scale study measures. From 100,000 to one million rows, a ten-
+   times increase, time-gap goes from 0.065 to 0.47 seconds, kinematic from
+   0.065 to 0.53, and the Kalman smoother from 19.3 to 78.9. All three are
+   sub-linear, so there is no algorithmic blow-up in that range. The cost is
+   a constant factor: at one million rows time-gap sustains 1,998,090 rows
+   per second and the Kalman smoother 11,937, a ratio of 167 to one. At
+   100,000 rows the ratio is 329 to one. Peak memory stays between 1.26 and
+   1.46 gigabytes for all three methods at one million rows.
+
+   So the method is the compute bottleneck and the full refresh is the
+   pipeline bottleneck. They are separate problems with separate fixes.
+
+BE HONEST if this question comes up: the scale study stops at one million
+   rows. All 24 rows in scale_runs carry a null notes column, so the
+   "skip-and-log evidence" panel on the Accuracy vs Cost dashboard is empty
+   despite its title: no gated run at a higher volume was recorded. Say the
+   curves cover four volume steps up to one million rows, and that the
+   larger cells are designed but not run.
+
+================================================================================
+End of walkthrough.
+================================================================================
