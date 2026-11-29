@@ -208,7 +208,11 @@ def _select_ym_dirs(ym_dirs: list, ym_filter: YmFilter) -> list:
 
 
 def _read_one_file(path: Path, columns: Optional[list]) -> pd.DataFrame:
-    tbl = pq.read_table(path, columns=columns)
+    # partitioning=None is load-bearing: the default resolves the path through
+    # the dataset layer with hive partitioning on, so a file inside
+    # ym=YYYY-MM/ gains a dictionary-typed ``ym`` from the directory name that
+    # collides with the large_string ``ym`` the writer keeps in the file body.
+    tbl = pq.read_table(path, columns=columns, partitioning=None)
     df = tbl.to_pandas()
     if "icao24" in df.columns:
         df["icao24"] = df["icao24"].astype("string")
