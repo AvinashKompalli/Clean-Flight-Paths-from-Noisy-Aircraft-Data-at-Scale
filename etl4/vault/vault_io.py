@@ -34,6 +34,8 @@ from __future__ import annotations
 
 import os
 import re
+import threading
+import time
 from pathlib import Path
 from typing import Optional, Union
 
@@ -219,6 +221,26 @@ def _read_one_file(path: Path, columns: Optional[list]) -> pd.DataFrame:
     return df
 
 
+def _replace_with_retry(tmp: Path, target: Path,
+                        attempts: int = 20, delay: float = 0.05) -> None:
+    """``os.replace`` with a bounded retry on Windows sharing errors.
+
+    The rename itself is atomic on both platforms, but two writers landing
+    on one target do not serialise on Windows: MoveFileEx raises
+    ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION while another rename onto
+    the same destination is in flight. POSIX rename never raises here, so
+    the loop costs one iteration there.
+    """
+    for attempt in range(attempts):
+        try:
+            os.replace(tmp, target)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(delay)
+
+
 def read_table(
     name: str,
     *,
@@ -293,11 +315,15 @@ def write_partition(
     target_dir = Path(out_dir) / name / ("ym=" + ym)
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / "part.parquet"
-    tmp = target_dir / (".part.parquet.%d.tmp" % (os.getpid(),))
+    # pid AND thread id: two threads in one process share a pid, so a
+    # pid-only temp name lets one writer's os.replace fire while the other
+    # still holds the same file open (WinError 32 on Windows).
+    tmp = target_dir / (".part.parquet.%d.%d.tmp"
+                        % (os.getpid(), threading.get_ident()))
 
     table = pa.Table.from_pandas(df, preserve_index=False)
     pq.write_table(table, tmp, compression=compression)
-    os.replace(tmp, target)
+    _replace_with_retry(tmp, target)
     return target
 
 
